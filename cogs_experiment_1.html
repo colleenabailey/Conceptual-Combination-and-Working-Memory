@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Conceptual Combination</title>
+
+    <script src="https://unpkg.com/jspsych@8.2.3"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-html-keyboard-response@2.1.0"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-html-button-response@2.1.0"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-survey-text@2.1.0"></script>
+    <script src="https://unpkg.com/d3@7"></script>
+    <script src="https://unpkg.com/@jspsych/plugin-survey-html-form@2.1.0"></script>
+
+    <link href="https://unpkg.com/jspsych@8.2.3/css/jspsych.css" rel="stylesheet" type="text/css" />
+
+    <style>
+      body, .jspsych-content, .jspsych-display-element {
+        cursor: default;
+        user-select: none;
+      }
+
+      input, textarea {
+        cursor: text;
+        user-select: text;
+      }
+    </style>
+  </head>
+
+  <body></body>
+
+  <script>
+    const jsPsych = initJsPsych();
+
+    let timeline = [];
+
+    // Randomly assign participant to one of three groups
+    const groups = ["control", "destructive", "non_destructive"];
+    const group = jsPsych.randomization.sampleWithoutReplacement(groups, 1)[0];
+
+    console.log("Assigned group:", group);
+
+    jsPsych.data.addProperties({
+      condition: group
+    });
+
+    timeline.push({
+      type: jsPsychHtmlKeyboardResponse,
+      stimulus: `
+        <p>Welcome to the experiment.</p>
+        <p>Press any key to begin.</p>
+      `
+    });
+
+    d3.csv("stimuli.csv").then(function(data) {
+
+      // Choose the correct columns depending on assigned group
+      let stimuli = data.map(row => {
+        if (group === "control") {
+          return {
+            compound: row.compound.trim(),
+            correct_verbal: row.c_control_verbal.trim().replace(/\s+/g, " "),
+            incorrect_verbal: row.i_control_verbal.trim().replace(/\s+/g, " "),
+            image: row.control_img.trim()
+          };
+        }
+
+        if (group === "destructive") {
+          return {
+            compound: row.compound.trim(),
+            correct_verbal: row.c_destructive_verbal.trim().replace(/\s+/g, " "),
+            incorrect_verbal: row.i_destructive_verbal.trim().replace(/\s+/g, " "),
+            image: row.destructive_img.trim()
+          };
+        }
+
+        if (group === "non_destructive") {
+          return {
+            compound: row.compound.trim(),
+            correct_verbal: row.c_non_destructive_verbal.trim().replace(/\s+/g, " "),
+            incorrect_verbal: row.i_non_destructive_verbal.trim().replace(/\s+/g, " "),
+            image: row.non_destructive_img.trim()
+          };
+        }
+      });
+
+      stimuli = jsPsych.randomization.shuffle(stimuli);
+
+      // 32 unique priming items
+      // Each appears twice in priming = 64 priming trials
+      const priming_stimuli = stimuli.slice(0, 32);
+
+      const priming_round_1 = jsPsych.randomization.shuffle(priming_stimuli);
+      const priming_round_2 = jsPsych.randomization.shuffle(priming_stimuli);
+      const all_priming_trials = priming_round_1.concat(priming_round_2);
+
+      // Memory uses the same 32 compounds from priming
+      const memory_stimuli = jsPsych.randomization.shuffle(priming_stimuli);
+
+      console.log("PRIMING COMPOUNDS:", priming_stimuli.map(s => s.compound));
+      console.log("MEMORY COMPOUNDS:", memory_stimuli.map(s => s.compound));
+
+      // -------------------------
+      // PRIMING SECTION
+      // -------------------------
+
+      timeline.push({
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: `
+          <p>You will see an image briefly.</p>
+          <p>Then you will choose the description that best matches the image.</p>
+          <p>Press any key to continue.</p>
+        `
+      });
+
+      all_priming_trials.forEach(function(stim) {
+        // First show image alone for 2 seconds
+        timeline.push({
+          type: jsPsychHtmlKeyboardResponse,
+          stimulus: `
+            <p><img src="${stim.image}" style="max-width: 450px;"></p>
+          `,
+          choices: "NO_KEYS",
+          trial_duration: 2000,
+          post_trial_gap: 250,
+          data: {
+            phase: "priming_image_preview",
+            condition: group,
+            compound: stim.compound,
+            image: stim.image
+          }
+        });
+
+        // Then show description options without image
+        const options = jsPsych.randomization.shuffle([
+          {
+            text: stim.correct_verbal,
+            type: "correct"
+          },
+          {
+            text: stim.incorrect_verbal,
+            type: "incorrect"
+          }
+        ]);
+
+        timeline.push({
+          type: jsPsychHtmlButtonResponse,
+          stimulus: `
+            <p>Which description best matches the image you just saw?</p>
+          `,
+          choices: [
+            options[0].text,
+            options[1].text
+          ],
+          data: {
+            phase: "priming_description_choice",
+            condition: group,
+            compound: stim.compound,
+            image: stim.image,
+            option_1_text: options[0].text,
+            option_2_text: options[1].text,
+            option_1_type: options[0].type,
+            option_2_type: options[1].type
+          },
+          on_finish: function(data) {
+            data.chosen_type = data.response === 0 ? data.option_1_type : data.option_2_type;
+            data.correct = data.chosen_type === "correct";
+          }
+        });
+      });
+
+      // -------------------------
+      // MEMORY SECTION
+      // 8 blocks total
+      // Each block:
+      // compound -> multiplication
+      // compound -> multiplication
+      // compound -> multiplication
+      // compound -> multiplication
+      // recall textbox
+      // -------------------------
+
+      timeline.push({
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: `
+          <p>You will now complete a memory section.</p>
+          <p>You will see compounds one at a time.</p>
+          <p>After each compound, you will complete a short math task.</p>
+          <p>After each set, you will type the compounds you remember from that set.</p>
+          <p>Mentally visualizing the compounds will be an effective memory strategy.</p>
+          <p>Press any key to begin.</p>
+        `
+      });
+
+      for (let block = 0; block < 8; block++) {
+        timeline.push({
+          type: jsPsychHtmlKeyboardResponse,
+          stimulus: `
+            <p style="font-size: 36px;">Trial ${block + 1} of 8</p>
+            <p>Press any key to begin.</p>
+          `
+        });
+
+        const compound_group = memory_stimuli.slice(block * 4, block * 4 + 4);
+
+        compound_group.forEach(function(stim, item_index) {
+          timeline.push({
+            type: jsPsychHtmlKeyboardResponse,
+            stimulus: `
+              <p style="font-size: 48px; margin-top: 100px;">
+                <strong>${stim.compound}</strong>
+              </p>
+            `,
+            choices: "NO_KEYS",
+            trial_duration: 3000,
+            post_trial_gap: 500,
+            data: {
+              phase: "memory_study",
+              condition: group,
+              memory_block: block + 1,
+              item_in_block: item_index + 1,
+              compound: stim.compound
+            }
+          });
+
+          const A = Math.floor(Math.random() * 10) + 1;
+        const B = Math.floor(Math.random() * 10) + 1;
+        const C = Math.floor(Math.random() * 5) + 1;
+        const operator = Math.random() < 0.5 ? "+" : "-";
+
+        const first_step_value =
+          operator === "+"
+            ? A + B
+            : A - B;
+
+        const correct_answer = first_step_value * C;
+
+        timeline.push({
+          type: jsPsychSurveyHtmlForm,
+          html: `
+            <style>
+              .math-container {
+                height: 180px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 48px;
+                margin-top: 60px;
+              }
+
+              .first-part {
+                transition: transform 0.6s ease;
+                display: inline-block;
+                font-weight: bold;
+                position: relative;
+                top: -10px;
+              }
+
+              .first-part.shift-left {
+                transform: translateX(-80px);
+              }
+
+              .second-part {
+                display: none;
+                margin-left: -60px;
+                font-weight: bold;
+              }
+
+              .math-answer {
+                font-size: 32px;
+                width: 120px;
+                margin-left: 12px;
+                text-align: center;
+              }
+            </style>
+
+            <div class="math-container">
+              <span class="first-part">(${A} ${operator} ${B})</span>
+              <span class="second-part">
+                × ${C} =
+                <input
+                  class="math-answer"
+                  name="math_answer"
+                  type="number"
+                  required
+                >
+              </span>
+            </div>
+          `,
+          button_label: "Continue",
+          data: {
+            phase: "math_problem",
+            condition: group,
+            memory_block: block + 1,
+            item_in_block: item_index + 1,
+            compound: stim.compound,
+            A: A,
+            B: B,
+            C: C,
+            operator: operator,
+            first_step_value: first_step_value,
+            correct_answer: correct_answer
+          },
+          on_load: function() {
+            const button = document.querySelector(".jspsych-btn");
+            button.style.display = "none";
+
+            setTimeout(function() {
+              document.querySelector(".first-part").classList.add("shift-left");
+              document.querySelector(".second-part").style.display = "inline-block";
+              button.style.display = "inline-block";
+              document.querySelector(".math-answer").focus();
+            }, 2000);
+          },
+          on_finish: function(data) {
+            const response_obj =
+              typeof data.response === "string"
+                ? JSON.parse(data.response)
+                : data.response;
+
+            const participant_answer = Number(response_obj.math_answer);
+
+            data.participant_answer = participant_answer;
+            data.math_correct = participant_answer === correct_answer;
+          }
+        });
+        });
+
+        timeline.push({
+          type: jsPsychSurveyText,
+          questions: [
+            {
+              prompt: "Type the compounds you remember from the last set:",
+              rows: 8,
+              columns: 70,
+              required: false
+            }
+          ],
+          button_label: "Continue",
+          data: {
+            phase: "memory_recall",
+            condition: group,
+            memory_block: block + 1,
+            correct_compounds: compound_group.map(stim => stim.compound).join("; ")
+          }
+        });
+      }
+
+      // -------------------------
+      // IMAGE INTERPRETATION CHECK
+      // Uses 15 randomly selected primed compounds
+      // Shows compound + two images
+      // -------------------------
+
+      timeline.push({
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: `
+          <p>You will now see a compound and two images.</p>
+          <p>Choose the image that best matches your interpretation of the compound.</p>
+          <p>Press any key to continue.</p>
+        `
+      });
+
+      const interpretation_stimuli = jsPsych.randomization.shuffle(priming_stimuli).slice(0, 15);
+
+      interpretation_stimuli.forEach(function(stim) {
+        const original_row = data.find(row => row.compound.trim() === stim.compound);
+
+        let correct_image_for_group;
+        let other_image_options = [];
+
+        if (group === "control") {
+          correct_image_for_group = original_row.control_img.trim();
+          other_image_options = [
+            original_row.destructive_img.trim(),
+            original_row.non_destructive_img.trim()
+          ];
+        }
+
+        if (group === "destructive") {
+          correct_image_for_group = original_row.destructive_img.trim();
+          other_image_options = [
+            original_row.control_img.trim(),
+            original_row.non_destructive_img.trim()
+          ];
+        }
+
+        if (group === "non_destructive") {
+          correct_image_for_group = original_row.non_destructive_img.trim();
+          other_image_options = [
+            original_row.control_img.trim(),
+            original_row.destructive_img.trim()
+          ];
+        }
+
+        const other_image = jsPsych.randomization.sampleWithoutReplacement(
+          other_image_options,
+          1
+        )[0];
+
+        const options = jsPsych.randomization.shuffle([
+          {
+            image: correct_image_for_group,
+            type: "same_condition_image"
+          },
+          {
+            image: other_image,
+            type: "other_condition_image"
+          }
+        ]);
+
+        timeline.push({
+          type: jsPsychHtmlButtonResponse,
+          stimulus: `
+            <p style="font-size: 32px;"><strong>${stim.compound}</strong></p>
+            <p>Which image best matches your interpretation?</p>
+          `,
+          choices: [
+            `<img src="${options[0].image}" style="max-width: 300px;">`,
+            `<img src="${options[1].image}" style="max-width: 300px;">`
+          ],
+          data: {
+            phase: "image_interpretation_check",
+            condition: group,
+            compound: stim.compound,
+            correct_image_for_group: correct_image_for_group,
+            other_image: other_image,
+            option_1_image: options[0].image,
+            option_2_image: options[1].image,
+            option_1_type: options[0].type,
+            option_2_type: options[1].type
+          },
+          on_finish: function(data) {
+            data.chosen_type = data.response === 0 ? data.option_1_type : data.option_2_type;
+            data.chose_group_correct_image = data.chosen_type === "same_condition_image";
+          }
+        });
+      });
+
+      timeline.push({
+        type: jsPsychHtmlKeyboardResponse,
+        stimulus: `
+          <p>You have completed the experiment.</p>
+          <p>Thank you!</p>
+        `
+      });
+
+      jsPsych.run(timeline);
+    });
+  </script>
+</html>
